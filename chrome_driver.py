@@ -46,6 +46,7 @@ class ChromeDriver:
         headless: bool = False,
         page_load_timeout: int = 30,
         implicit_wait: int = 5,
+        start_maximized: bool = True,
     ):
         self.chrome_process_id = None
         self.service = None
@@ -54,7 +55,8 @@ class ChromeDriver:
 
         chrome_options = Options()
         # Quiet flags
-        chrome_options.add_argument("--start-maximized")
+        if start_maximized:
+            chrome_options.add_argument("--start-maximized")
         chrome_options.add_argument("--disable-logging")
         chrome_options.add_argument("--log-level=3")
         chrome_options.add_argument("--no-default-browser-check")
