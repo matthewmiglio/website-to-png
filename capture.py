@@ -37,7 +37,7 @@ def ensure_url_protocol(url: str) -> str:
     return url
 
 
-def capture_full_page(url: str, output_path: str, scroll_percentage: float = 0.80, initial_wait: int = 10, scroll_wait: int = 1):
+def capture_full_page(url: str, output_path: str, scroll_percentage: float = 0.85, initial_wait: int = 7, scroll_wait: float = 0.5):
     """
     Capture a full-page screenshot of a website.
 
@@ -55,13 +55,37 @@ def capture_full_page(url: str, output_path: str, scroll_percentage: float = 0.8
     print(f"Output will be saved to: {output_path}")
 
     # Initialize browser
-    with ChromeDriver(headless=False) as chrome:
+    with ChromeDriver(headless=False, start_maximized=False) as chrome:
         driver = chrome.driver
 
-        # Set viewport size to 1920x1080
-        driver.set_window_size(1920, 1080)
+        # Navigate to a blank page first
+        driver.get("about:blank")
 
-        # Navigate to URL
+        # Position window and set exact size
+        driver.set_window_position(0, 0)
+        driver.set_window_size(1920, 1200)  # Start with extra height
+
+        # Use JavaScript to set exact viewport dimensions
+        driver.execute_script("window.resizeTo(1920, 1200);")
+
+        # Measure viewport and iteratively adjust to get exactly 1920x1080
+        for _ in range(3):  # Try up to 3 times to get exact size
+            viewport_h = driver.execute_script("return window.innerHeight")
+            viewport_w = driver.execute_script("return window.innerWidth")
+
+            if viewport_h == 1080 and viewport_w == 1920:
+                break
+
+            # Calculate needed outer window size
+            outer_w = driver.execute_script("return window.outerWidth")
+            outer_h = driver.execute_script("return window.outerHeight")
+            chrome_ui_w = outer_w - viewport_w
+            chrome_ui_h = outer_h - viewport_h
+
+            # Set outer window to achieve desired viewport
+            driver.set_window_size(1920 + chrome_ui_w, 1080 + chrome_ui_h)
+
+        # Navigate to actual URL
         print(f"Loading page...")
         driver.get(url)
 
@@ -94,8 +118,9 @@ def capture_full_page(url: str, output_path: str, scroll_percentage: float = 0.8
         # Get page dimensions
         total_height = driver.execute_script("return document.body.scrollHeight")
         viewport_height = driver.execute_script("return window.innerHeight")
+        viewport_width = driver.execute_script("return window.innerWidth")
 
-        print(f"Page height: {total_height}px, Viewport: {viewport_height}px")
+        print(f"Page height: {total_height}px, Viewport: {viewport_width}x{viewport_height}px")
 
         # Calculate scroll step
         scroll_step = int(viewport_height * scroll_percentage)
@@ -110,6 +135,13 @@ def capture_full_page(url: str, output_path: str, scroll_percentage: float = 0.8
 
             # Take screenshot
             screenshot = driver.get_screenshot_as_png()
+
+            # Debug: show screenshot dimensions
+            from io import BytesIO
+            from PIL import Image as PILImage
+            img = PILImage.open(BytesIO(screenshot))
+            print(f"  Screenshot {screenshot_num} dimensions: {img.width}x{img.height}px")
+
             screenshots.append((current_scroll, screenshot))
 
             # Scroll down
@@ -133,44 +165,41 @@ def capture_full_page(url: str, output_path: str, scroll_percentage: float = 0.8
 
         # Stitch images together
         print("Stitching images together...")
-        stitch_screenshots(screenshots, output_path, viewport_height, scroll_step)
+        stitch_screenshots(screenshots, output_path)
 
         print(f"Full page screenshot saved to: {output_path}")
 
 
-def stitch_screenshots(screenshots: list, output_path: str, viewport_height: int, scroll_step: int):
+def stitch_screenshots(screenshots: list, output_path: str):
     """
-    Stitch multiple screenshots into a single image.
+    Stitch multiple screenshots into a single image by appending them vertically.
 
     Args:
         screenshots: List of tuples (scroll_position, png_bytes)
         output_path: Where to save the final image
-        viewport_height: Height of the viewport
-        scroll_step: Pixels scrolled between screenshots
     """
     if not screenshots:
         raise ValueError("No screenshots to stitch")
 
     from io import BytesIO
 
-    # Load first image to get width
+    # Load first image to get width and height
     first_img = Image.open(BytesIO(screenshots[0][1]))
     img_width = first_img.width
+    img_height = first_img.height
 
-    # Calculate total height needed
-    if len(screenshots) == 1:
-        total_height = first_img.height
-    else:
-        # Last screenshot position + viewport height
-        total_height = screenshots[-1][0] + viewport_height
+    # Calculate total height: just stack all images vertically
+    total_height = img_height * len(screenshots)
 
     # Create blank canvas
     stitched = Image.new('RGB', (img_width, total_height))
 
-    # Paste each screenshot at its position
-    for scroll_pos, png_bytes in screenshots:
+    # Append each screenshot vertically (no overlap, no smart positioning)
+    current_y = 0
+    for _, png_bytes in screenshots:
         img = Image.open(BytesIO(png_bytes))
-        stitched.paste(img, (0, scroll_pos))
+        stitched.paste(img, (0, current_y))
+        current_y += img.height
 
     # Ensure output directory exists
     output_dir = os.path.dirname(output_path)
